@@ -277,6 +277,10 @@ public sealed class StreamingVoiceCoordinator : IDisposable
             return;
         }
 
+        AppLog.Info(
+            $"STT partial: \"{Shorten(text, 160)}\" → {decision.Gate} ({decision.Confidence:0.00}), " +
+            $"CMD1=\"{Shorten(decision.Cmd1Text, 60)}\", Rest=\"{Shorten(decision.RemainderText, 60)}\".");
+
         var busy = _orchestrator.IsBusy;
 
         if (decision.Gate == EagerGate.AbortReplace)
@@ -315,6 +319,7 @@ public sealed class StreamingVoiceCoordinator : IDisposable
 
         var cmd1 = decision.Cmd1Text.Trim();
         string? fireCommand = null;
+        var guardBlocked = false;
 
         lock (_sync)
         {
@@ -329,20 +334,31 @@ public sealed class StreamingVoiceCoordinator : IDisposable
             }
 
             var required = Math.Max(1, _options.EagerStabilityCount);
-            if (_options.EnableEagerExecution &&
-                _candidateCount >= required &&
-                !_eagerTriggered &&
-                ReversibleActionGuard.IsReversible(cmd1))
+            var reversible = ReversibleActionGuard.IsReversible(cmd1);
+            if (_options.EnableEagerExecution && _candidateCount >= required && !_eagerTriggered)
             {
-                _eagerTriggered = true;
-                _eagerExecutedCmd1 = cmd1;
-                if (busy)
+                if (reversible)
                 {
-                    _bargeInDuringUtterance = true;
-                }
+                    _eagerTriggered = true;
+                    _eagerExecutedCmd1 = cmd1;
+                    if (busy)
+                    {
+                        _bargeInDuringUtterance = true;
+                    }
 
-                fireCommand = cmd1;
+                    fireCommand = cmd1;
+                }
+                else if (_candidateCount == required)
+                {
+                    guardBlocked = true;
+                }
             }
+        }
+
+        if (guardBlocked)
+        {
+            AppLog.Info(
+                $"Eager-Guard: \"{Shorten(cmd1, 80)}\" ist nicht reversibel und wartet auf das Final-Transkript.");
         }
 
         if (fireCommand is null)
@@ -384,6 +400,8 @@ public sealed class StreamingVoiceCoordinator : IDisposable
             _eagerExecutedCmd1 = null;
             _bargeInDuringUtterance = false;
         }
+
+        AppLog.Info($"STT final: \"{Shorten(trimmed, 180)}\"");
 
         if (trimmed.Length == 0)
         {

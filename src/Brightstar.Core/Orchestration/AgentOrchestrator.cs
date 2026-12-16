@@ -348,6 +348,7 @@ public sealed class AgentOrchestrator
             return new OrchestrationResult(false, noAction, OrchestrationPath.Fast, 0);
         }
 
+        AppLog.Info($"Fast Brain: {DescribeActions(actions)}.");
         var executor = CreateExecutor();
         var execution = await executor.ExecuteAsync(actions, elements, ct).ConfigureAwait(true);
         return CompleteExecution(execution, actions, OrchestrationPath.Fast, steps: 1);
@@ -370,7 +371,7 @@ public sealed class AgentOrchestrator
         var actions = instant.Actions;
         var execution = await executor.ExecuteAsync(actions, uiElements: null, ct).ConfigureAwait(true);
         var result = CompleteExecution(execution, actions, OrchestrationPath.Instant, steps: actions.Count);
-        AppLog.Info($"Sofortbefehl: {Shorten(command, 80)} → {actions.Count} Aktion(en), Erfolg={result.Success}.");
+        AppLog.Info($"Sofortbefehl: {Shorten(command, 80)} → {DescribeActions(actions)}, Erfolg={result.Success}.");
         return result;
     }
 
@@ -466,8 +467,8 @@ public sealed class AgentOrchestrator
 
             UpdateActiveSlowState(goal, history, context);
             AppLog.Info(
-                $"Slow Brain Schritt {stepIndex}/{maxSteps}: {Shorten(summary, 80)} → " +
-                $"Erfolg={execution.Success}, Fertig={completed}.");
+                $"Slow Brain Schritt {stepIndex}/{maxSteps}: {Shorten(summary, 80)} " +
+                $"[{DescribeActions(actions)}] → Erfolg={execution.Success}, Fertig={completed}.");
 
             if (completed && execution.Success)
             {
@@ -530,7 +531,7 @@ public sealed class AgentOrchestrator
             .ConfigureAwait(true);
         ct.ThrowIfCancellationRequested();
 
-        AppLog.Info($"Barge-in-Entscheidung: {evaluation.Outcome}.");
+        AppLog.Info($"Barge-in-Entscheidung: {evaluation.Outcome} ({DescribeActions(evaluation.Actions)}).");
 
         switch (evaluation.Outcome)
         {
