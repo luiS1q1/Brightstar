@@ -66,7 +66,8 @@ public sealed class SherpaOnnxSpeechRecognizer : IStreamingSpeechRecognizer
                     Tokens = tokens,
                     NumThreads = 2,
                     Provider = "cpu",
-                    ModelType = "zipformer",
+                    // The Kroko 2025-08-06 export has model_type=zipformer2 in its metadata.
+                    ModelType = "zipformer2",
                     Debug = 0
                 },
                 DecodingMethod = "greedy_search",
