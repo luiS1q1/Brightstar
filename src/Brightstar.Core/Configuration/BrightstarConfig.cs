@@ -10,6 +10,9 @@ public sealed class BrightstarConfig
     public const int MaxTextDisplayDurationMs = 4000;
     public const int DefaultMaxCaptureEdge = 1280;
     public const int DefaultJpegQuality = 75;
+    public const string DefaultGrounderModel = "gemini-4-hydrogen";
+    public const string DefaultDecisionModel = "gemini-decision-2";
+    public const string DefaultFastModel = "gemini-3.5-flash-lite";
 
     /// <summary>Optional fallback key. The GEMINI_API_KEY environment variable takes precedence.</summary>
     public string? GeminiApiKey { get; set; }
@@ -26,6 +29,21 @@ public sealed class BrightstarConfig
 
     /// <summary>JPEG quality for screen captures (default 75).</summary>
     public int JpegQuality { get; set; } = DefaultJpegQuality;
+
+    /// <summary>Gemini model for visual grounding (stage 2 of the click engine).</summary>
+    public string GrounderModel { get; set; } = DefaultGrounderModel;
+
+    /// <summary>Gemini model for post-click verification (stage 3 of the click engine).</summary>
+    public string DecisionModel { get; set; } = DefaultDecisionModel;
+
+    /// <summary>Fast Gemini model for translating a command into 1–3 actions.</summary>
+    public string FastModel { get; set; } = DefaultFastModel;
+
+    /// <summary>Verify visual clicks with before/after screenshots (default true).</summary>
+    public bool VerifyVisualClicks { get; set; } = true;
+
+    /// <summary>Write click debug entries to %LOCALAPPDATA%\Brightstar\logs\clicks.jsonl (default false).</summary>
+    public bool DebugClickLog { get; set; }
 
     public void Normalize()
     {
@@ -53,6 +71,26 @@ public sealed class BrightstarConfig
         MaxCaptureEdge = Math.Clamp(MaxCaptureEdge, 320, 4096);
         JpegQuality = Math.Clamp(JpegQuality, 30, 95);
         GeminiApiKey = string.IsNullOrWhiteSpace(GeminiApiKey) ? null : GeminiApiKey.Trim();
+        GrounderModel = NormalizeModelId(GrounderModel, DefaultGrounderModel);
+        DecisionModel = NormalizeModelId(DecisionModel, DefaultDecisionModel);
+        FastModel = NormalizeModelId(FastModel, DefaultFastModel);
+    }
+
+    private static string NormalizeModelId(string? value, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return fallback;
+        }
+
+        var trimmed = value.Trim();
+        const string prefix = "models/";
+        if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed[prefix.Length..].Trim();
+        }
+
+        return trimmed.Length == 0 ? fallback : trimmed;
     }
 
     public BrightstarConfig Clone()

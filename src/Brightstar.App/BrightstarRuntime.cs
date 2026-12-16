@@ -1,18 +1,22 @@
 using System.IO;
+using System.Net.Http;
 using System.Text;
 using System.Windows;
 using System.Windows.Threading;
 using Brightstar.App.Overlays;
 using Brightstar.App.Services;
 using Brightstar.App.Windows;
+using Brightstar.Core.Actions;
 using Brightstar.Core.Audio;
 using Brightstar.Core.Automation;
 using Brightstar.Core.Capture;
+using Brightstar.Core.Click;
 using Brightstar.Core.Configuration;
 using Brightstar.Core.Diagnostics;
 using Brightstar.Core.Input;
 using Brightstar.Core.Interop;
 using Brightstar.Core.Models;
+using Brightstar.Core.Providers.Gemini;
 
 namespace Brightstar.App;
 
@@ -22,6 +26,28 @@ namespace Brightstar.App;
 /// </summary>
 internal sealed class BrightstarRuntime : IDisposable
 {
+    private const string PlannerSystemPrompt = """
+        Du bist Brightstar, ein präziser Desktop-Agent für Windows.
+        Übersetze den Befehl des Nutzers in 1 bis 3 konkrete Aktionen im Brightstar-Action-Schema.
+        Antworte ausschließlich mit JSON: {"actions":[...]}.
+        Erlaubte Aktionen (jeweils ein Objekt mit genau einem Schlüssel):
+        - {"click_id":{"id":3,"label":"optional"}}
+        - {"click_target":{"description":"kurze Beschreibung","x":500,"y":500}} (x/y optional, 0..1000)
+        - {"double_click":{"id":3}} oder {"double_click":{"description":"..."}}
+        - {"right_click":{"id":3}} oder {"right_click":{"description":"..."}}
+        - {"type_text":{"text":"...","submit":true}}
+        - {"hotkey":{"keys":"Ctrl+L"}}
+        - {"scroll":{"direction":"down","amount":3}}
+        - {"wait":{"ms":300}}
+        - {"say":{"text":"kurzer deutscher Status"}}
+        - {"done":{"summary":"kurze deutsche Zusammenfassung"}}
+        Regeln:
+        - Bevorzuge click_id, wenn das Ziel eindeutig in der UIA-Liste steht.
+        - Sonst click_target mit einer klaren Beschreibung.
+        - Maximal 3 Aktionen. Beende den Plan mit done.
+        - Nutze niemals Passwortfelder.
+        """;
+
     private readonly Dispatcher _dispatcher;
     private readonly ConfigStore _configStore = new();
     private BrightstarConfig _config;
@@ -42,6 +68,7 @@ internal sealed class BrightstarRuntime : IDisposable
     private SettingsWindow? _settingsWindow;
     private bool _pttActive;
     private bool _disposed;
+    private bool _dryRunMode;
     private string? _hotkeyWarning;
 
     public event Action? ExitRequested;
@@ -80,6 +107,7 @@ internal sealed class BrightstarRuntime : IDisposable
 
     public void Start(StartupOptions options)
     {
+        _dryRunMode = options.DryRun;
         var apiKey = _configStore.ResolveGeminiApiKey(_config);
         var keySource = apiKey is null
             ? "nicht gesetzt"
@@ -130,7 +158,155 @@ internal sealed class BrightstarRuntime : IDisposable
         CancelOperationAndDetach();
         _pttActive = false;
         AppLog.Info($"Befehl empfangen: {ShortenForLog(text, 180)}");
-        _overlays.ShowText("Befehl empfangen. Die Ausführung folgt in Meilenstein 2.");
+
+        var apiKey = _configStore.ResolveGeminiApiKey(_config);
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            _overlays.ShowText("Kein Gemini API-Key gesetzt. Bitte in den Einstellungen hinterlegen.");
+            return;
+        }
+
+        _ = RunCommandAsync(text, apiKey);
+    }
+
+    // ---------------------------------------------------------------------
+    // Milestone 2: command → plan → 3-stage click execution
+    // ---------------------------------------------------------------------
+
+    private async Task RunCommandAsync(string command, string apiKey)
+    {
+        var cts = BeginOperation();
+        var ct = cts.Token;
+        var config = _config.Clone();
+
+        try
+        {
+            _overlays.SetState(AgentVisualState.Working);
+
+            // Let the command palette hide and the previous foreground window settle.
+            await Task.Delay(120, ct);
+
+            using var gemini = new GeminiApiClient(apiKey);
+            var planner = new GeminiSingleStepPlanner(gemini, config.FastModel);
+            var grounder = new GeminiGrounderProvider(gemini, config.GrounderModel);
+            var decision = new GeminiDecisionProvider(gemini, config.DecisionModel);
+
+            var frame = await _capture.CaptureActiveMonitorAsync(ct);
+            var elements = await _uia.GetForegroundElementsAsync(ct);
+            ct.ThrowIfCancellationRequested();
+
+            var request = new ModelRequest(
+                PlannerSystemPrompt,
+                command,
+                [new ModelImage(frame.JpegBytes, frame.ContentType, frame.ImageWidth, frame.ImageHeight)],
+                elements);
+
+            var response = await planner.GenerateAsync(request, ct);
+            ct.ThrowIfCancellationRequested();
+
+            var actions = ActionParser.Parse(response.Text);
+            if (actions.Count > GeminiSingleStepPlanner.MaxActions)
+            {
+                actions = actions.Take(GeminiSingleStepPlanner.MaxActions).ToList();
+            }
+
+            var options = new ClickEngineOptions
+            {
+                DryRun = _dryRunMode,
+                VerifyVisualClicks = config.VerifyVisualClicks,
+                DebugClickLog = config.DebugClickLog
+            };
+            var debugLog = config.DebugClickLog ? new ClickDebugLog() : null;
+            var clickEngine = new ClickEngine(_capture, _uia, _input, _overlays, grounder, decision, options, debugLog);
+            var executor = new ActionExecutor(_input, _overlays, clickEngine, options);
+
+            var result = await executor.ExecuteAsync(actions, elements, ct);
+            if (!IsCurrent(cts))
+            {
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(result.FinalMessage))
+            {
+                _overlays.ShowText(result.FinalMessage);
+            }
+            else
+            {
+                _overlays.HideAll();
+            }
+
+            AppLog.Info(
+                $"Befehl ausgeführt: {result.ExecutedActions} Aktion(en), Erfolg={result.Success}" +
+                (result.FinalMessage is null ? "." : $", Meldung=\"{ShortenForLog(result.FinalMessage, 120)}\"."));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Cancelled by emergency stop, push-to-talk or a newer command.
+        }
+        catch (OperationCanceledException)
+        {
+            if (IsCurrent(cts))
+            {
+                _overlays.ShowText("Zeitüberschreitung bei der Gemini-Anfrage.");
+            }
+        }
+        catch (GeminiRateLimitException)
+        {
+            AppLog.Warn("Gemini-API-Limit erreicht (HTTP 429).");
+            if (IsCurrent(cts))
+            {
+                _overlays.ShowText("API-Limit erreicht.");
+            }
+        }
+        catch (GeminiApiException ex)
+        {
+            AppLog.Warn($"Gemini-API-Fehler: HTTP {ex.StatusCode}: {ShortenForLog(ex.Message, 200)}");
+            if (IsCurrent(cts))
+            {
+                _overlays.ShowText($"Gemini-Fehler (HTTP {ex.StatusCode}).");
+            }
+        }
+        catch (GeminiResponseException ex)
+        {
+            AppLog.Warn($"Ungültige Gemini-Antwort: {ex.Message}");
+            if (IsCurrent(cts))
+            {
+                _overlays.ShowText("Ungültige Antwort vom Modell.");
+            }
+        }
+        catch (HttpRequestException ex)
+        {
+            AppLog.Warn($"Gemini nicht erreichbar: {ex.Message}");
+            if (IsCurrent(cts))
+            {
+                _overlays.ShowText("Keine Verbindung zur Gemini-API.");
+            }
+        }
+        catch (ActionParseException ex)
+        {
+            AppLog.Warn($"Aktionsplan ungültig: {ex.Message}");
+            if (IsCurrent(cts))
+            {
+                _overlays.ShowText("Aktion konnte nicht gelesen werden.");
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Befehl fehlgeschlagen", ex);
+            if (IsCurrent(cts))
+            {
+                _overlays.ShowText("Befehl fehlgeschlagen. Details im Log.");
+            }
+        }
+        finally
+        {
+            var wasCurrent = IsCurrent(cts);
+            EndOperation(cts);
+            if (wasCurrent)
+            {
+                _overlays.Cursor.Hide();
+            }
+        }
     }
 
     private void OnPushToTalkPressed()
@@ -640,6 +816,15 @@ internal sealed class BrightstarRuntime : IDisposable
         catch (Exception ex)
         {
             AppLog.Error("Tray-Icon konnte nicht sauber entfernt werden", ex);
+        }
+
+        try
+        {
+            _capture.Dispose();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Capture-Ressourcen konnten nicht sauber freigegeben werden", ex);
         }
 
         AppLog.Info("Brightstar beendet.");

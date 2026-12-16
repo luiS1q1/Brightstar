@@ -156,4 +156,59 @@ public sealed class ConfigStoreTests : IDisposable
             Environment.SetEnvironmentVariable(ConfigStore.GeminiApiKeyEnvironmentVariable, previous);
         }
     }
+
+    [Fact]
+    public void Milestone2Defaults_AreSet()
+    {
+        var config = new BrightstarConfig();
+
+        Assert.Equal("gemini-4-hydrogen", config.GrounderModel);
+        Assert.Equal("gemini-decision-2", config.DecisionModel);
+        Assert.Equal("gemini-3.5-flash-lite", config.FastModel);
+        Assert.True(config.VerifyVisualClicks);
+        Assert.False(config.DebugClickLog);
+    }
+
+    [Fact]
+    public void Normalize_RepairsModelIdsAndKeepsCustomValues()
+    {
+        var config = new BrightstarConfig
+        {
+            GrounderModel = "  models/custom-grounder  ",
+            DecisionModel = "   ",
+            FastModel = "custom-fast",
+            VerifyVisualClicks = false,
+            DebugClickLog = true
+        };
+
+        config.Normalize();
+
+        Assert.Equal("custom-grounder", config.GrounderModel);
+        Assert.Equal(BrightstarConfig.DefaultDecisionModel, config.DecisionModel);
+        Assert.Equal("custom-fast", config.FastModel);
+        Assert.False(config.VerifyVisualClicks);
+        Assert.True(config.DebugClickLog);
+    }
+
+    [Fact]
+    public void SaveAndLoad_RoundTripsMilestone2Fields()
+    {
+        var store = new ConfigStore(ConfigPath);
+        store.Save(new BrightstarConfig
+        {
+            GrounderModel = "my-grounder",
+            DecisionModel = "my-decision",
+            FastModel = "my-fast",
+            VerifyVisualClicks = false,
+            DebugClickLog = true
+        });
+
+        var loaded = new ConfigStore(ConfigPath).Load();
+
+        Assert.Equal("my-grounder", loaded.GrounderModel);
+        Assert.Equal("my-decision", loaded.DecisionModel);
+        Assert.Equal("my-fast", loaded.FastModel);
+        Assert.False(loaded.VerifyVisualClicks);
+        Assert.True(loaded.DebugClickLog);
+    }
 }
