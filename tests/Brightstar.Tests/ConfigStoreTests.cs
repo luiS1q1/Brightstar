@@ -1,0 +1,159 @@
+using Brightstar.Core.Configuration;
+using Xunit;
+
+namespace Brightstar.Tests;
+
+public sealed class ConfigStoreTests : IDisposable
+{
+    private readonly string _tempDirectory;
+
+    public ConfigStoreTests()
+    {
+        _tempDirectory = Path.Combine(Path.GetTempPath(), "brightstar-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_tempDirectory);
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_tempDirectory, recursive: true);
+        }
+        catch
+        {
+            // Best effort cleanup in temp.
+        }
+    }
+
+    private string ConfigPath => Path.Combine(_tempDirectory, "nested", "config.json");
+
+    [Fact]
+    public void Load_CreatesDefaultConfigOnFirstRun()
+    {
+        var store = new ConfigStore(ConfigPath);
+        var config = store.Load();
+
+        Assert.Equal(BrightstarConfig.DefaultCommandHotkey, config.CommandHotkey);
+        Assert.Equal(BrightstarConfig.DefaultPushToTalkHotkey, config.PushToTalkHotkey);
+        Assert.Equal(BrightstarConfig.DefaultTextDisplayDurationMs, config.TextDisplayDurationMs);
+        Assert.Equal(BrightstarConfig.DefaultMaxCaptureEdge, config.MaxCaptureEdge);
+        Assert.Equal(BrightstarConfig.DefaultJpegQuality, config.JpegQuality);
+        Assert.Null(config.GeminiApiKey);
+        Assert.True(File.Exists(ConfigPath));
+    }
+
+    [Fact]
+    public void SaveAndLoad_RoundTripAllValues()
+    {
+        var store = new ConfigStore(ConfigPath);
+        var config = new BrightstarConfig
+        {
+            GeminiApiKey = "  test-key-123  ",
+            CommandHotkey = "ctrl + alt + k",
+            PushToTalkHotkey = "Shift+F9",
+            TextDisplayDurationMs = 3400,
+            MaxCaptureEdge = 1600,
+            JpegQuality = 82
+        };
+
+        store.Save(config);
+        var loaded = new ConfigStore(ConfigPath).Load();
+
+        Assert.Equal("test-key-123", loaded.GeminiApiKey);
+        Assert.Equal("Ctrl+Alt+K", loaded.CommandHotkey);
+        Assert.Equal("Shift+F9", loaded.PushToTalkHotkey);
+        Assert.Equal(3400, loaded.TextDisplayDurationMs);
+        Assert.Equal(1600, loaded.MaxCaptureEdge);
+        Assert.Equal(82, loaded.JpegQuality);
+    }
+
+    [Fact]
+    public void ConfigJson_UsesCamelCaseAndContainsNoUnexpectedSecrets()
+    {
+        var store = new ConfigStore(ConfigPath);
+        store.Save(new BrightstarConfig { GeminiApiKey = "secret-value" });
+
+        var json = File.ReadAllText(ConfigPath);
+        Assert.Contains("\"geminiApiKey\": \"secret-value\"", json);
+        Assert.Contains("\"commandHotkey\": \"Ctrl+Shift+Space\"", json);
+        Assert.DoesNotContain("GEMINI_API_KEY", json);
+    }
+
+    [Fact]
+    public void Normalize_ClampsRangesAndRepairsInvalidHotkeys()
+    {
+        var config = new BrightstarConfig
+        {
+            CommandHotkey = "NotAKey",
+            PushToTalkHotkey = "Ctrl+",
+            TextDisplayDurationMs = 99_000,
+            MaxCaptureEdge = 5,
+            JpegQuality = 1,
+            GeminiApiKey = "   "
+        };
+
+        config.Normalize();
+
+        Assert.Equal(BrightstarConfig.DefaultCommandHotkey, config.CommandHotkey);
+        Assert.Equal(BrightstarConfig.DefaultPushToTalkHotkey, config.PushToTalkHotkey);
+        Assert.Equal(BrightstarConfig.MaxTextDisplayDurationMs, config.TextDisplayDurationMs);
+        Assert.Equal(320, config.MaxCaptureEdge);
+        Assert.Equal(30, config.JpegQuality);
+        Assert.Null(config.GeminiApiKey);
+    }
+
+    [Fact]
+    public void Load_CorruptJson_FallsBackToDefaultsAndReportsError()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(ConfigPath)!);
+        File.WriteAllText(ConfigPath, "{ this is not json");
+
+        var store = new ConfigStore(ConfigPath);
+        var config = store.Load();
+
+        Assert.Equal(BrightstarConfig.DefaultCommandHotkey, config.CommandHotkey);
+        Assert.NotNull(store.LastError);
+    }
+
+    [Fact]
+    public void ResolveGeminiApiKey_PrefersEnvironmentVariable_ThenConfigFallback()
+    {
+        var config = new BrightstarConfig { GeminiApiKey = "config-key" };
+        var store = new ConfigStore(ConfigPath);
+        var previous = Environment.GetEnvironmentVariable(ConfigStore.GeminiApiKeyEnvironmentVariable);
+
+        try
+        {
+            Environment.SetEnvironmentVariable(ConfigStore.GeminiApiKeyEnvironmentVariable, null);
+            Assert.Equal("config-key", store.ResolveGeminiApiKey(config));
+            Assert.False(ConfigStore.IsGeminiApiKeySetInEnvironment());
+
+            Environment.SetEnvironmentVariable(ConfigStore.GeminiApiKeyEnvironmentVariable, "  env-key  ");
+            Assert.Equal("env-key", store.ResolveGeminiApiKey(config));
+            Assert.True(ConfigStore.IsGeminiApiKeySetInEnvironment());
+
+            Environment.SetEnvironmentVariable(ConfigStore.GeminiApiKeyEnvironmentVariable, "   ");
+            Assert.Equal("config-key", store.ResolveGeminiApiKey(config));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(ConfigStore.GeminiApiKeyEnvironmentVariable, previous);
+        }
+    }
+
+    [Fact]
+    public void ResolveGeminiApiKey_ReturnsNullWhenNeitherSourceIsSet()
+    {
+        var previous = Environment.GetEnvironmentVariable(ConfigStore.GeminiApiKeyEnvironmentVariable);
+        try
+        {
+            Environment.SetEnvironmentVariable(ConfigStore.GeminiApiKeyEnvironmentVariable, null);
+            var store = new ConfigStore(ConfigPath);
+            Assert.Null(store.ResolveGeminiApiKey(new BrightstarConfig()));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(ConfigStore.GeminiApiKeyEnvironmentVariable, previous);
+        }
+    }
+}

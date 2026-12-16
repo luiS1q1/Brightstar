@@ -1,0 +1,64 @@
+namespace Brightstar.Core.Configuration;
+
+/// <summary>User configuration stored in %APPDATA%\Brightstar\config.json.</summary>
+public sealed class BrightstarConfig
+{
+    public const string DefaultCommandHotkey = "Ctrl+Shift+Space";
+    public const string DefaultPushToTalkHotkey = "Alt+Space";
+    public const int DefaultTextDisplayDurationMs = 3600;
+    public const int MinTextDisplayDurationMs = 3000;
+    public const int MaxTextDisplayDurationMs = 4000;
+    public const int DefaultMaxCaptureEdge = 1280;
+    public const int DefaultJpegQuality = 75;
+
+    /// <summary>Optional fallback key. The GEMINI_API_KEY environment variable takes precedence.</summary>
+    public string? GeminiApiKey { get; set; }
+
+    public string CommandHotkey { get; set; } = DefaultCommandHotkey;
+
+    public string PushToTalkHotkey { get; set; } = DefaultPushToTalkHotkey;
+
+    /// <summary>How long a text pill stays visible before it fades to hidden (3000–4000 ms).</summary>
+    public int TextDisplayDurationMs { get; set; } = DefaultTextDisplayDurationMs;
+
+    /// <summary>Longest edge of the JPEG sent to the model (default 1280 px).</summary>
+    public int MaxCaptureEdge { get; set; } = DefaultMaxCaptureEdge;
+
+    /// <summary>JPEG quality for screen captures (default 75).</summary>
+    public int JpegQuality { get; set; } = DefaultJpegQuality;
+
+    public void Normalize()
+    {
+        if (!HotkeyGesture.TryParse(CommandHotkey, out _))
+        {
+            CommandHotkey = DefaultCommandHotkey;
+        }
+        else
+        {
+            HotkeyGesture.TryParse(CommandHotkey, out var command);
+            CommandHotkey = command.ToString();
+        }
+
+        if (!HotkeyGesture.TryParse(PushToTalkHotkey, out _))
+        {
+            PushToTalkHotkey = DefaultPushToTalkHotkey;
+        }
+        else
+        {
+            HotkeyGesture.TryParse(PushToTalkHotkey, out var ptt);
+            PushToTalkHotkey = ptt.ToString();
+        }
+
+        TextDisplayDurationMs = Math.Clamp(TextDisplayDurationMs, MinTextDisplayDurationMs, MaxTextDisplayDurationMs);
+        MaxCaptureEdge = Math.Clamp(MaxCaptureEdge, 320, 4096);
+        JpegQuality = Math.Clamp(JpegQuality, 30, 95);
+        GeminiApiKey = string.IsNullOrWhiteSpace(GeminiApiKey) ? null : GeminiApiKey.Trim();
+    }
+
+    public BrightstarConfig Clone()
+    {
+        var copy = (BrightstarConfig)MemberwiseClone();
+        copy.Normalize();
+        return copy;
+    }
+}

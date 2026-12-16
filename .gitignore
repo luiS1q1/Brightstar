@@ -1,0 +1,25 @@
+# Build output
+bin/
+obj/
+[Dd]ebug/
+[Rr]elease/
+artifacts/
+TestResults/
+
+# IDE
+.vs/
+.idea/
+*.user
+*.suo
+*.DotSettings.user
+
+# Local runtime / workspace data
+.freebuff/
+.cloud-attachments/
+.inspect/
+logs/
+*.log
+
+# Local secrets (never commit API keys)
+config.json
+.env
