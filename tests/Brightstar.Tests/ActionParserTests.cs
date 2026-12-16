@@ -132,6 +132,26 @@ public sealed class ActionParserTests
     }
 
     [Fact]
+    public void Parse_VolumeActionAndBareFunctionKey()
+    {
+        var actions = ActionParser.Parse("""[{"volume":{"command":"up"}},{"hotkey":{"keys":"F5"}}]""");
+
+        Assert.Equal(2, actions.Count);
+        Assert.Equal(new VolumeAction(VolumeCommand.Up), actions[0]);
+        Assert.Equal(new HotkeyAction("F5"), actions[1]);
+    }
+
+    [Theory]
+    [InlineData("{\"volume\":{\"command\":\"diagonal\"}}")]
+    [InlineData("{\"volume\":{}}")]
+    [InlineData("{\"hotkey\":{\"keys\":\"Space\"}}")]
+    [InlineData("{\"hotkey\":{\"keys\":\"A\"}}")]
+    public void Parse_InvalidVolumeOrBareKey_ThrowsActionParseException(string json)
+    {
+        Assert.Throws<ActionParseException>(() => ActionParser.Parse(json));
+    }
+
+    [Fact]
     public void Parse_AcceptsIntegralNumbersWrittenAsDoubles()
     {
         var actions = ActionParser.Parse("""{"click_target":{"description":"x","x":500.0,"y":250.0}}""");

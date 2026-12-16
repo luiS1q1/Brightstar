@@ -12,7 +12,12 @@ public sealed class BrightstarConfig
     public const int DefaultJpegQuality = 75;
     public const string DefaultGrounderModel = "gemini-4-hydrogen";
     public const string DefaultDecisionModel = "gemini-decision-2";
+    public const string DefaultRouterModel = "gemini-decision-2";
     public const string DefaultFastModel = "gemini-3.5-flash-lite";
+    public const string DefaultSlowModel = "gemini-4-hydrogen";
+    public const int DefaultMaxSlowBrainSteps = 12;
+    public const int MinMaxSlowBrainSteps = 1;
+    public const int MaxMaxSlowBrainSteps = 30;
 
     /// <summary>Optional fallback key. The GEMINI_API_KEY environment variable takes precedence.</summary>
     public string? GeminiApiKey { get; set; }
@@ -36,8 +41,17 @@ public sealed class BrightstarConfig
     /// <summary>Gemini model for post-click verification (stage 3 of the click engine).</summary>
     public string DecisionModel { get; set; } = DefaultDecisionModel;
 
-    /// <summary>Fast Gemini model for translating a command into 1–3 actions.</summary>
+    /// <summary>Gemini Decisions model for the stage 1 router (fast, slow, answer_only).</summary>
+    public string RouterModel { get; set; } = DefaultRouterModel;
+
+    /// <summary>Fast Gemini model for direct actions and barge-in evaluation (reasoning off).</summary>
     public string FastModel { get; set; } = DefaultFastModel;
+
+    /// <summary>Reasoning model for multi-step tasks (slow brain).</summary>
+    public string SlowModel { get; set; } = DefaultSlowModel;
+
+    /// <summary>Maximum number of slow-brain steps per task (1–30).</summary>
+    public int MaxSlowBrainSteps { get; set; } = DefaultMaxSlowBrainSteps;
 
     /// <summary>Verify visual clicks with before/after screenshots (default true).</summary>
     public bool VerifyVisualClicks { get; set; } = true;
@@ -73,7 +87,10 @@ public sealed class BrightstarConfig
         GeminiApiKey = string.IsNullOrWhiteSpace(GeminiApiKey) ? null : GeminiApiKey.Trim();
         GrounderModel = NormalizeModelId(GrounderModel, DefaultGrounderModel);
         DecisionModel = NormalizeModelId(DecisionModel, DefaultDecisionModel);
+        RouterModel = NormalizeModelId(RouterModel, DefaultRouterModel);
         FastModel = NormalizeModelId(FastModel, DefaultFastModel);
+        SlowModel = NormalizeModelId(SlowModel, DefaultSlowModel);
+        MaxSlowBrainSteps = Math.Clamp(MaxSlowBrainSteps, MinMaxSlowBrainSteps, MaxMaxSlowBrainSteps);
     }
 
     private static string NormalizeModelId(string? value, string fallback)

@@ -1,3 +1,4 @@
+using Brightstar.Core.Actions;
 using Brightstar.Core.Automation;
 using Brightstar.Core.Capture;
 using Brightstar.Core.Configuration;
@@ -69,6 +70,7 @@ internal sealed class FakeInputEngine : IInputEngine
     public List<(ScreenPoint? Point, int Vertical, int Horizontal)> Scrolls { get; } = new();
     public List<HotkeyGesture> Hotkeys { get; } = new();
     public List<string> TypedTexts { get; } = new();
+    public List<VolumeCommand> Volumes { get; } = new();
     public int ReleaseAllCount { get; private set; }
 
     public Task MoveAsync(ScreenPoint point, CancellationToken cancellationToken = default)
@@ -119,6 +121,13 @@ internal sealed class FakeInputEngine : IInputEngine
         return Task.CompletedTask;
     }
 
+    public Task VolumeAsync(VolumeCommand command, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Volumes.Add(command);
+        return Task.CompletedTask;
+    }
+
     public void ReleaseAll() => ReleaseAllCount++;
 }
 
@@ -127,6 +136,7 @@ internal sealed class FakeCursorOverlay : ICursorOverlay
     public bool IsVisible { get; private set; }
     public List<(ScreenPoint Start, ScreenPoint Target, string? Label)> Shows { get; } = new();
     public List<(ScreenPoint Target, string? Label)> Moves { get; } = new();
+    public List<TimeSpan?> ShowGlideDurations { get; } = new();
     public int Pulses { get; private set; }
     public int Hides { get; private set; }
     public string? Label { get; private set; }
@@ -140,6 +150,7 @@ internal sealed class FakeCursorOverlay : ICursorOverlay
     {
         cancellationToken.ThrowIfCancellationRequested();
         Shows.Add((startPhysical, targetPhysical, label));
+        ShowGlideDurations.Add(glideDuration);
         Label = label;
         IsVisible = true;
         return Task.CompletedTask;
@@ -252,6 +263,135 @@ internal sealed class FakeGrounder : IGrounderProvider
         }
 
         return Task.FromResult(_results.Count == 0 ? new GroundingResult(false, 0, 0) : _results.Dequeue());
+    }
+}
+
+internal sealed class FakeRouterProvider : IRouterProvider
+{
+    private readonly Queue<RouterResult> _results = new();
+
+    public List<RouterRequest> Requests { get; } = new();
+
+    public Exception? ThrowOnRoute { get; set; }
+
+    public string ProviderName => "Fake Router";
+
+    public void Enqueue(params RouterResult[] results)
+    {
+        foreach (var result in results)
+        {
+            _results.Enqueue(result);
+        }
+    }
+
+    public Task<RouterResult> RouteAsync(RouterRequest request, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Requests.Add(request);
+        if (ThrowOnRoute is not null)
+        {
+            throw ThrowOnRoute;
+        }
+
+        return Task.FromResult(_results.Count > 0 ? _results.Dequeue() : new RouterResult(RouterRoute.Fast));
+    }
+}
+
+internal sealed class FakeFastBrainProvider : IFastBrainProvider
+{
+    private readonly Queue<FastBrainResult> _planResults = new();
+    private readonly Queue<InterruptionResult> _interruptionResults = new();
+
+    public List<FastBrainRequest> PlanRequests { get; } = new();
+    public List<InterruptionRequest> InterruptionRequests { get; } = new();
+
+    public Exception? ThrowOnPlan { get; set; }
+    public Exception? ThrowOnInterruption { get; set; }
+
+    public string ProviderName => "Fake Fast Brain";
+
+    public void EnqueuePlan(params FastBrainResult[] results)
+    {
+        foreach (var result in results)
+        {
+            _planResults.Enqueue(result);
+        }
+    }
+
+    public void EnqueueInterruption(params InterruptionResult[] results)
+    {
+        foreach (var result in results)
+        {
+            _interruptionResults.Enqueue(result);
+        }
+    }
+
+    public Task<FastBrainResult> PlanAsync(FastBrainRequest request, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        PlanRequests.Add(request);
+        if (ThrowOnPlan is not null)
+        {
+            throw ThrowOnPlan;
+        }
+
+        return Task.FromResult(_planResults.Count > 0
+            ? _planResults.Dequeue()
+            : new FastBrainResult([new DoneAction("Fertig.")]));
+    }
+
+    public Task<InterruptionResult> EvaluateInterruptionAsync(InterruptionRequest request, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        InterruptionRequests.Add(request);
+        if (ThrowOnInterruption is not null)
+        {
+            throw ThrowOnInterruption;
+        }
+
+        return Task.FromResult(_interruptionResults.Count > 0
+            ? _interruptionResults.Dequeue()
+            : new InterruptionResult(InterruptionOutcome.Abort, Array.Empty<AgentAction>()));
+    }
+}
+
+internal sealed class FakeSlowBrainProvider : ISlowBrainProvider
+{
+    private readonly Queue<SlowBrainTurn> _turns = new();
+
+    public List<SlowBrainRequest> Requests { get; } = new();
+
+    public Exception? ThrowOnPlan { get; set; }
+
+    public Func<SlowBrainRequest, CancellationToken, Task<SlowBrainTurn>>? Handler { get; set; }
+
+    public string ProviderName => "Fake Slow Brain";
+
+    public void Enqueue(params SlowBrainTurn[] turns)
+    {
+        foreach (var turn in turns)
+        {
+            _turns.Enqueue(turn);
+        }
+    }
+
+    public Task<SlowBrainTurn> PlanNextAsync(SlowBrainRequest request, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Requests.Add(request);
+        if (ThrowOnPlan is not null)
+        {
+            throw ThrowOnPlan;
+        }
+
+        if (Handler is not null)
+        {
+            return Handler(request, cancellationToken);
+        }
+
+        return Task.FromResult(_turns.Count > 0
+            ? _turns.Dequeue()
+            : new SlowBrainTurn([new DoneAction("Fertig.")], "Fertig", Done: true, Summary: "Fertig."));
     }
 }
 

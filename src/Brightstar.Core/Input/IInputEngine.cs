@@ -1,3 +1,4 @@
+using Brightstar.Core.Actions;
 using Brightstar.Core.Configuration;
 using Brightstar.Core.Models;
 
@@ -18,8 +19,11 @@ public interface IInputEngine
     /// <summary>Scrolls by wheel notches (positive = up/right, negative = down/left).</summary>
     Task ScrollAsync(ScreenPoint? point, int verticalNotches, int horizontalNotches = 0, CancellationToken cancellationToken = default);
 
-    /// <summary>Presses a key combination such as Ctrl+S.</summary>
+    /// <summary>Presses a key combination such as Ctrl+S (or a bare function key such as F5).</summary>
     Task HotkeyAsync(HotkeyGesture gesture, CancellationToken cancellationToken = default);
+
+    /// <summary>Presses a media volume key (VK_VOLUME_UP, VK_VOLUME_DOWN or VK_VOLUME_MUTE).</summary>
+    Task VolumeAsync(VolumeCommand command, CancellationToken cancellationToken = default);
 
     /// <summary>Types arbitrary Unicode text (including äöüß€) with KEYEVENTF_UNICODE.</summary>
     Task TypeTextAsync(string text, CancellationToken cancellationToken = default);

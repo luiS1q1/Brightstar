@@ -49,7 +49,12 @@ public sealed class GeminiDecisionProvider : IDecisionProvider
         var target = string.IsNullOrWhiteSpace(request.TargetDescription)
             ? "das Ziel"
             : request.TargetDescription.Trim();
-        var question = $"Hat der Klick auf '{target}' die erwartete sichtbare Änderung auf dem Bildschirm ausgelöst?";
+        // The Decisions API specifies only type + instructions for noul questions (no criteria).
+        var question =
+            $"Hat der Klick auf '{target}' die erwartete sichtbare Änderung auf dem Bildschirm ausgelöst? " +
+            "Antworte mit true, wenn der Nachher-Screenshot eine sichtbare Änderung gegenüber dem Vorher-Screenshot zeigt " +
+            "(z. B. neues Fenster, Menü, Dialog, markierter Text oder anderer Bildschirminhalt); " +
+            "mit false, wenn der Bildschirminhalt praktisch unverändert aussieht und der Klick keine sichtbare Wirkung hatte.";
 
         return new Dictionary<string, object?>
         {
@@ -77,18 +82,10 @@ public sealed class GeminiDecisionProvider : IDecisionProvider
             },
             ["questions"] = new Dictionary<string, object?>
             {
-                [QuestionKey] = new Dictionary<string, object?>
+                [QuestionKey] =                 new Dictionary<string, object?>
                 {
                     ["type"] = "noul",
-                    ["instructions"] = question,
-                    ["criteria"] = new Dictionary<string, object?>
-                    {
-                        ["true_description"] =
-                            "Der Nachher-Screenshot zeigt eine sichtbare Änderung gegenüber dem Vorher-Screenshot " +
-                            "(z. B. neues Fenster, Menü, Dialog, markierter Text oder anderer Bildschirminhalt).",
-                        ["false_description"] =
-                            "Der Nachher-Screenshot sieht praktisch unverändert aus; der Klick hatte keine sichtbare Wirkung."
-                    }
+                    ["instructions"] = question
                 }
             }
         };

@@ -184,12 +184,25 @@ public static class ActionParser
             case "hotkey":
             {
                 var keys = RequireString(value, "keys", allowEmpty: false);
-                if (!HotkeyGesture.TryParse(keys, out var gesture))
+                if (!HotkeyGesture.TryParse(keys, out var gesture, allowBareKeys: true))
                 {
                     throw new ActionParseException($"Ungültiger Hotkey: {keys}");
                 }
 
                 return new HotkeyAction(gesture.ToString());
+            }
+
+            case "volume":
+            {
+                var commandText = RequireString(value, "command", allowEmpty: false).ToLowerInvariant();
+                var command = commandText switch
+                {
+                    "up" => VolumeCommand.Up,
+                    "down" => VolumeCommand.Down,
+                    "mute" => VolumeCommand.Mute,
+                    _ => throw new ActionParseException($"Ungültiger Volume-Befehl: {commandText}")
+                };
+                return new VolumeAction(command);
             }
 
             case "scroll":

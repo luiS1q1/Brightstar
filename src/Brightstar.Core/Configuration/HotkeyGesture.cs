@@ -89,7 +89,7 @@ public readonly record struct HotkeyGesture(HotkeyModifiers Modifiers, int Virtu
     public static HotkeyModifiers AllModifiers =>
         HotkeyModifiers.Control | HotkeyModifiers.Shift | HotkeyModifiers.Alt | HotkeyModifiers.Windows;
 
-    public static bool TryParse(string? text, out HotkeyGesture gesture)
+    public static bool TryParse(string? text, out HotkeyGesture gesture, bool allowBareKeys = false)
     {
         gesture = default;
         if (string.IsNullOrWhiteSpace(text))
@@ -98,9 +98,9 @@ public readonly record struct HotkeyGesture(HotkeyModifiers Modifiers, int Virtu
         }
 
         var parts = text.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length < 2)
+        if (parts.Length < 2 && !allowBareKeys)
         {
-            // At least one modifier is required. This avoids hijacking normal typing.
+            // At least one modifier is required for global hotkeys. This avoids hijacking normal typing.
             return false;
         }
 
@@ -128,7 +128,12 @@ public readonly record struct HotkeyGesture(HotkeyModifiers Modifiers, int Virtu
             virtualKey = key;
         }
 
-        if (modifiers == HotkeyModifiers.None || virtualKey is null)
+        if (virtualKey is null)
+        {
+            return false;
+        }
+
+        if (modifiers == HotkeyModifiers.None && (!allowBareKeys || !IsBareAllowedKey(virtualKey.Value)))
         {
             return false;
         }
@@ -136,6 +141,9 @@ public readonly record struct HotkeyGesture(HotkeyModifiers Modifiers, int Virtu
         gesture = new HotkeyGesture(modifiers, virtualKey.Value);
         return true;
     }
+
+    /// <summary>Bare keys are only allowed for action hotkeys (e.g. F5), never for global hotkeys.</summary>
+    private static bool IsBareAllowedKey(int virtualKey) => virtualKey is >= 0x70 and <= 0x87;
 
     public override string ToString()
     {

@@ -8,6 +8,13 @@ public enum ScrollDirection
     Right
 }
 
+public enum VolumeCommand
+{
+    Up,
+    Down,
+    Mute
+}
+
 /// <summary>One strongly typed action from the Brightstar action schema.</summary>
 public abstract record AgentAction;
 
@@ -31,6 +38,9 @@ public sealed record HotkeyAction(string Keys) : AgentAction;
 
 /// <summary>Scrolls the mouse wheel by <paramref name="Amount"/> notches.</summary>
 public sealed record ScrollAction(ScrollDirection Direction, int Amount) : AgentAction;
+
+/// <summary>Presses a media volume key (up, down or mute).</summary>
+public sealed record VolumeAction(VolumeCommand Command) : AgentAction;
 
 /// <summary>Waits for the given number of milliseconds.</summary>
 public sealed record WaitAction(int Ms) : AgentAction;

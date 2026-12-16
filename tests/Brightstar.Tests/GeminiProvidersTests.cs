@@ -199,6 +199,11 @@ public sealed class GeminiProvidersTests
         var instructions = question.GetProperty("instructions").GetString();
         Assert.Contains("Speichern", instructions);
         Assert.Contains("sichtbare Änderung", instructions);
+        Assert.Contains("false", instructions);
+        // Official noul schema: only type + instructions, no criteria block.
+        Assert.False(question.TryGetProperty("criteria", out _));
+        var questionFields = question.EnumerateObject().Select(property => property.Name).OrderBy(name => name).ToArray();
+        Assert.Equal(new[] { "instructions", "type" }, questionFields);
 
         var input = root.GetProperty("input");
         Assert.Equal(3, input.GetArrayLength());

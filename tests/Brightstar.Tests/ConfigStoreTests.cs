@@ -191,6 +191,64 @@ public sealed class ConfigStoreTests : IDisposable
     }
 
     [Fact]
+    public void Milestone3Defaults_AreSet()
+    {
+        var config = new BrightstarConfig();
+
+        Assert.Equal("gemini-decision-2", config.RouterModel);
+        Assert.Equal("gemini-3.5-flash-lite", config.FastModel);
+        Assert.Equal("gemini-4-hydrogen", config.SlowModel);
+        Assert.Equal(12, config.MaxSlowBrainSteps);
+        Assert.Equal("gemini-decision-2", BrightstarConfig.DefaultRouterModel);
+        Assert.Equal("gemini-3.5-flash-lite", BrightstarConfig.DefaultFastModel);
+        Assert.Equal("gemini-4-hydrogen", BrightstarConfig.DefaultSlowModel);
+        Assert.Equal(12, BrightstarConfig.DefaultMaxSlowBrainSteps);
+    }
+
+    [Fact]
+    public void Normalize_RepairsOrchestrationModelIdsAndClampsSlowSteps()
+    {
+        var config = new BrightstarConfig
+        {
+            RouterModel = "  models/custom-router  ",
+            SlowModel = "   ",
+            FastModel = "models/gemini-3.8-flash",
+            MaxSlowBrainSteps = 999
+        };
+
+        config.Normalize();
+
+        Assert.Equal("custom-router", config.RouterModel);
+        Assert.Equal(BrightstarConfig.DefaultSlowModel, config.SlowModel);
+        Assert.Equal("gemini-3.8-flash", config.FastModel);
+        Assert.Equal(BrightstarConfig.MaxMaxSlowBrainSteps, config.MaxSlowBrainSteps);
+
+        config.MaxSlowBrainSteps = 0;
+        config.Normalize();
+        Assert.Equal(BrightstarConfig.MinMaxSlowBrainSteps, config.MaxSlowBrainSteps);
+    }
+
+    [Fact]
+    public void SaveAndLoad_RoundTripsMilestone3Fields()
+    {
+        var store = new ConfigStore(ConfigPath);
+        store.Save(new BrightstarConfig
+        {
+            RouterModel = "my-router",
+            FastModel = "my-fast",
+            SlowModel = "my-slow",
+            MaxSlowBrainSteps = 7
+        });
+
+        var loaded = new ConfigStore(ConfigPath).Load();
+
+        Assert.Equal("my-router", loaded.RouterModel);
+        Assert.Equal("my-fast", loaded.FastModel);
+        Assert.Equal("my-slow", loaded.SlowModel);
+        Assert.Equal(7, loaded.MaxSlowBrainSteps);
+    }
+
+    [Fact]
     public void SaveAndLoad_RoundTripsMilestone2Fields()
     {
         var store = new ConfigStore(ConfigPath);

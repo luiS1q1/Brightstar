@@ -68,6 +68,19 @@ public sealed class HotkeyGestureTests
     }
 
     [Fact]
+    public void TryParse_AllowBareKeys_AcceptsOnlyFunctionKeys()
+    {
+        Assert.True(HotkeyGesture.TryParse("F5", out var gesture, allowBareKeys: true));
+        Assert.Equal(HotkeyModifiers.None, gesture.Modifiers);
+        Assert.Equal(0x74, gesture.VirtualKey);
+        Assert.Equal("F5", gesture.ToString());
+
+        Assert.False(HotkeyGesture.TryParse("Space", out _, allowBareKeys: true));
+        Assert.False(HotkeyGesture.TryParse("A", out _, allowBareKeys: true));
+        Assert.False(HotkeyGesture.TryParse("F5", out _));
+    }
+
+    [Fact]
     public void Matches_RequiresExactModifiersAndKey()
     {
         Assert.True(HotkeyGesture.TryParse("Alt+Space", out var gesture));

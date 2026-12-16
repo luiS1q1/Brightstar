@@ -177,6 +177,16 @@ public sealed class ActionExecutor
                         break;
                     }
 
+                    case VolumeAction volume:
+                    {
+                        if (!_options.DryRun)
+                        {
+                            await _input.VolumeAsync(volume.Command, cancellationToken).ConfigureAwait(true);
+                        }
+
+                        break;
+                    }
+
                     case WaitAction wait:
                     {
                         await Task.Delay(Math.Clamp(wait.Ms, 0, 60_000), cancellationToken).ConfigureAwait(true);

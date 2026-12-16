@@ -67,9 +67,25 @@ public sealed class ClickEngine
         if (target is not null)
         {
             var point = CenterOf(target.Bounds);
-            if (!_options.DryRun)
+            try
             {
-                await ExecuteClickAsync(request.Kind, point, cancellationToken).ConfigureAwait(true);
+                // Same clean visual feedback as stage 2: glide to the target, pulse, click.
+                var startPoint = _cursorPositionProvider();
+                await _overlays.Cursor
+                    .ShowAsync(startPoint, point, _options.ClickLabel, TimeSpan.FromMilliseconds(130), cancellationToken)
+                    .ConfigureAwait(true);
+
+                var pulseTask = _overlays.Cursor.PulseClickAsync(cancellationToken);
+                if (!_options.DryRun)
+                {
+                    await ExecuteClickAsync(request.Kind, point, cancellationToken).ConfigureAwait(true);
+                }
+
+                await pulseTask.ConfigureAwait(true);
+            }
+            finally
+            {
+                _overlays.Cursor.Hide();
             }
 
             stopwatch.Stop();

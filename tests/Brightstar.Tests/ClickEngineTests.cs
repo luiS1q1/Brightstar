@@ -66,7 +66,57 @@ public sealed class ClickEngineTests
         Assert.Equal(new ScreenPoint(60, 35), outcome.Point);
         Assert.Single(input.Clicks);
         Assert.Empty(grounder.Requests);
-        Assert.Empty(cursor.Shows);
+    }
+
+    [Fact]
+    public async Task ClickAsync_UiaStage_ShowsCursorGlideAndPulseAndHidesCursor()
+    {
+        var (engine, _, uia, input, _, cursor, grounder, _) = Create();
+        var elements = new[]
+        {
+            new UiElementInfo(1, "Button", "Speichern", new ScreenRect(10, 20, 100, 30))
+        };
+
+        var outcome = await engine.ClickAsync(new ClickRequest("Speichern", UiElements: elements));
+
+        Assert.True(outcome.Success);
+        Assert.Equal(ClickStage.Uia, outcome.Stage);
+        var show = Assert.Single(cursor.Shows);
+        Assert.Equal(new ScreenPoint(5, 5), show.Start);
+        Assert.Equal(new ScreenPoint(60, 35), show.Target);
+        Assert.Equal("Klicke…", show.Label);
+        var glide = Assert.Single(cursor.ShowGlideDurations);
+        Assert.NotNull(glide);
+        Assert.InRange(glide!.Value.TotalMilliseconds, 120, 150);
+        Assert.Equal(1, cursor.Pulses);
+        Assert.True(cursor.Hides >= 1);
+        Assert.False(cursor.IsVisible);
+        Assert.Single(input.Clicks);
+        Assert.Empty(grounder.Requests);
+    }
+
+    [Fact]
+    public async Task ClickAsync_UiaStage_DryRun_ShowsCursorAndPulseButSendsNoClick()
+    {
+        var options = new ClickEngineOptions { DryRun = true };
+        var (engine, _, _, input, _, cursor, _, _) = Create(options);
+        var elements = new[]
+        {
+            new UiElementInfo(1, "Button", "OK", new ScreenRect(100, 100, 40, 20))
+        };
+
+        var outcome = await engine.ClickAsync(new ClickRequest("OK", ElementId: 1, Kind: ClickKind.Right, UiElements: elements));
+
+        Assert.True(outcome.Success);
+        Assert.Equal(ClickStage.Uia, outcome.Stage);
+        Assert.Equal(new ScreenPoint(120, 110), outcome.Point);
+        Assert.Empty(input.Clicks);
+        Assert.Empty(input.RightClicks);
+        var show = Assert.Single(cursor.Shows);
+        Assert.Equal(new ScreenPoint(120, 110), show.Target);
+        Assert.Equal(1, cursor.Pulses);
+        Assert.True(cursor.Hides >= 1);
+        Assert.False(cursor.IsVisible);
     }
 
     [Fact]

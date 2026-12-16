@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using Brightstar.Core.Actions;
 using Brightstar.Core.Configuration;
 using Brightstar.Core.Interop;
 using Brightstar.Core.Models;
@@ -25,6 +26,9 @@ public sealed class InputEngine : IInputEngine
     private const int VkLShift = 0xA0;
     private const int VkLControl = 0xA2;
     private const int VkLMenu = 0xA4;
+    private const int VkVolumeMute = 0xAD;
+    private const int VkVolumeDown = 0xAE;
+    private const int VkVolumeUp = 0xAF;
 
     private readonly object _sendGate = new();
     private readonly HeldInputTracker _held;
@@ -141,6 +145,29 @@ public sealed class InputEngine : IInputEngine
         lock (_sendGate)
         {
             SendInputsLocked(inputs.ToArray());
+        }
+
+        await Task.Delay(HotkeyHoldMs, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task VolumeAsync(VolumeCommand command, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var virtualKey = command switch
+        {
+            VolumeCommand.Up => VkVolumeUp,
+            VolumeCommand.Down => VkVolumeDown,
+            _ => VkVolumeMute
+        };
+
+        lock (_sendGate)
+        {
+            SendInputsLocked(
+            [
+                CreateVirtualKeyInput(virtualKey, keyUp: false),
+                CreateVirtualKeyInput(virtualKey, keyUp: true)
+            ]);
         }
 
         await Task.Delay(HotkeyHoldMs, cancellationToken).ConfigureAwait(false);
@@ -360,7 +387,7 @@ public sealed class InputEngine : IInputEngine
     private static bool IsExtendedKey(int virtualKey) => virtualKey is
         0x21 or 0x22 or 0x23 or 0x24 or 0x25 or 0x26 or 0x27 or 0x28 or
         0x2C or 0x2D or 0x2E or 0x5B or 0x5C or 0x5D or 0x5E or
-        0x90 or 0xA3 or 0xA5;
+        0x90 or 0xA3 or 0xA5 or 0xAD or 0xAE or 0xAF;
 
     private static void SendInputsLocked(NativeInput.INPUT[] inputs)
     {
