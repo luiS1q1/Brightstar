@@ -23,3 +23,8 @@ logs/
 # Local secrets (never commit API keys)
 config.json
 .env
+
+# Large local ML models (never commit model files)
+*.onnx
+*.onnx.data
+models/

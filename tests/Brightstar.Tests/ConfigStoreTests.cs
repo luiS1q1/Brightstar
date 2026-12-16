@@ -191,6 +191,74 @@ public sealed class ConfigStoreTests : IDisposable
     }
 
     [Fact]
+    public void Milestone4Defaults_AreSet()
+    {
+        var config = new BrightstarConfig();
+
+        Assert.Equal(BrightstarConfig.GetDefaultEagerSplitterModelDir(), config.EagerSplitterModelDir);
+        Assert.Equal(BrightstarConfig.GetDefaultSttModelDir(), config.SttModelDir);
+        Assert.True(config.EnableEagerExecution);
+        Assert.Equal(0.85f, config.EagerEmitThreshold);
+        Assert.Equal(2, config.EagerStabilityCount);
+        Assert.EndsWith(Path.Combine("Brightstar", "models", "eager-splitter"), config.EagerSplitterModelDir);
+        Assert.EndsWith(Path.Combine("Brightstar", "models", "stt-de"), config.SttModelDir);
+    }
+
+    [Fact]
+    public void SaveAndLoad_RoundTripsMilestone4Values()
+    {
+        var store = new ConfigStore(ConfigPath);
+        var config = new BrightstarConfig
+        {
+            EagerSplitterModelDir = "  D:\\BrightstarModels\\eager  ",
+            SttModelDir = "D:\\BrightstarModels\\stt",
+            EnableEagerExecution = false,
+            EagerEmitThreshold = 0.91f,
+            EagerStabilityCount = 3
+        };
+
+        store.Save(config);
+        var loaded = new ConfigStore(ConfigPath).Load();
+
+        Assert.Equal("D:\\BrightstarModels\\eager", loaded.EagerSplitterModelDir);
+        Assert.Equal("D:\\BrightstarModels\\stt", loaded.SttModelDir);
+        Assert.False(loaded.EnableEagerExecution);
+        Assert.Equal(0.91f, loaded.EagerEmitThreshold);
+        Assert.Equal(3, loaded.EagerStabilityCount);
+
+        var json = File.ReadAllText(ConfigPath);
+        Assert.Contains("\"enableEagerExecution\": false", json);
+        Assert.Contains("\"eagerEmitThreshold\": 0.91", json);
+        Assert.Contains("\"eagerStabilityCount\": 3", json);
+    }
+
+    [Fact]
+    public void Normalize_ClampsMilestone4ValuesAndRepairsEmptyDirs()
+    {
+        var config = new BrightstarConfig
+        {
+            EagerSplitterModelDir = "   ",
+            SttModelDir = "",
+            EagerEmitThreshold = 2.5f,
+            EagerStabilityCount = 0
+        };
+
+        config.Normalize();
+
+        Assert.Equal(BrightstarConfig.GetDefaultEagerSplitterModelDir(), config.EagerSplitterModelDir);
+        Assert.Equal(BrightstarConfig.GetDefaultSttModelDir(), config.SttModelDir);
+        Assert.Equal(1f, config.EagerEmitThreshold);
+        Assert.Equal(1, config.EagerStabilityCount);
+
+        config.EagerEmitThreshold = -0.5f;
+        config.EagerStabilityCount = 99;
+        config.Normalize();
+
+        Assert.Equal(0f, config.EagerEmitThreshold);
+        Assert.Equal(10, config.EagerStabilityCount);
+    }
+
+    [Fact]
     public void Milestone3Defaults_AreSet()
     {
         var config = new BrightstarConfig();

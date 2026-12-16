@@ -19,6 +19,7 @@ using Brightstar.Core.Interop;
 using Brightstar.Core.Models;
 using Brightstar.Core.Orchestration;
 using Brightstar.Core.Providers.Gemini;
+using Brightstar.Core.Speech;
 
 namespace Brightstar.App;
 
@@ -32,7 +33,9 @@ internal sealed class BrightstarRuntime : IDisposable
     private readonly ConfigStore _configStore = new();
     private BrightstarConfig _config;
 
-    private readonly MockAudioLevelSource _audio = new();
+    private readonly MockAudioLevelSource _mockAudio = new();
+    private readonly MicrophoneAudioService _microphone = new();
+    private readonly SwitchableAudioLevelSource _audio;
     private readonly OverlayManager _overlays;
     private readonly DxgiScreenCaptureService _capture;
     private readonly UiAutomationService _uia = new();
@@ -48,6 +51,9 @@ internal sealed class BrightstarRuntime : IDisposable
     private CancellationTokenSource? _commandCts;
     private AgentOrchestrator? _orchestrator;
     private string? _orchestratorSignature;
+    private StreamingVoiceCoordinator? _voiceCoordinator;
+    private AgentOrchestrator? _voiceOrchestrator;
+    private string? _voiceSignature;
     private GeminiApiClient? _geminiClient;
     private readonly List<GeminiApiClient> _retiredGeminiClients = new();
     private SettingsWindow? _settingsWindow;
@@ -68,6 +74,7 @@ internal sealed class BrightstarRuntime : IDisposable
             AppLog.Warn(_configStore.LastError);
         }
 
+        _audio = new SwitchableAudioLevelSource(_mockAudio, _microphone) { UseRealAudio = false };
         _overlays = new OverlayManager(_audio, _config.TextDisplayDurationMs);
         _capture = new DxgiScreenCaptureService(_config.MaxCaptureEdge, _config.JpegQuality);
 
@@ -93,6 +100,8 @@ internal sealed class BrightstarRuntime : IDisposable
     public void Start(StartupOptions options)
     {
         _dryRunMode = options.DryRun;
+        // Live operation uses the real microphone LED wave; preview and dry-run keep the mock level.
+        _audio.UseRealAudio = !(options.DryRun || options.UiPreview);
         var apiKey = _configStore.ResolveGeminiApiKey(_config);
         var keySource = apiKey is null
             ? "nicht gesetzt"
@@ -142,7 +151,18 @@ internal sealed class BrightstarRuntime : IDisposable
 
         // Cancels a running preview/dry-run; command runs handle each other via barge-in.
         CancelOperationAndDetach();
-        _pttActive = false;
+        if (_pttActive)
+        {
+            _pttActive = false;
+            try
+            {
+                _voiceCoordinator?.Abort();
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("Spracheingabe konnte beim Befehlswechsel nicht abgebrochen werden", ex);
+            }
+        }
         AppLog.Info($"Befehl empfangen: {ShortenForLog(text, 180)}");
         _ = HandleCommandAsync(text);
     }
@@ -334,10 +354,10 @@ internal sealed class BrightstarRuntime : IDisposable
         if (_disposed || _pttActive) return;
 
         CancelOperationAndDetach();
-        CancelCommandSession();
         _pttActive = true;
-        _overlays.SetState(AgentVisualState.Listening);
-        AppLog.Info("Push-to-Talk gedrückt (Mock-Amplitude).");
+        _audio.UseRealAudio = !_dryRunMode;
+        AppLog.Info("Push-to-Talk gedrückt (Mikrofon).");
+        StartVoiceListening();
     }
 
     private void OnPushToTalkReleased()
@@ -345,8 +365,116 @@ internal sealed class BrightstarRuntime : IDisposable
         if (_disposed || !_pttActive) return;
 
         _pttActive = false;
-        _overlays.SetState(AgentVisualState.Hidden);
         AppLog.Info("Push-to-Talk losgelassen.");
+        try
+        {
+            _voiceCoordinator?.StopListening();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Spracheingabe konnte nicht beendet werden", ex);
+            _overlays.SetState(AgentVisualState.Hidden);
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Milestone 4: microphone → streaming STT → eager splitter → orchestrator
+    // ---------------------------------------------------------------------
+
+    private void StartVoiceListening()
+    {
+        if (_disposed) return;
+
+        var config = _config.Clone();
+        var apiKey = _configStore.ResolveGeminiApiKey(config);
+
+        AgentOrchestrator orchestrator;
+        try
+        {
+            orchestrator = EnsureOrchestrator(config, apiKey);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Orchestrator konnte für die Spracheingabe nicht erstellt werden", ex);
+            _overlays.SetState(AgentVisualState.Hidden);
+            return;
+        }
+
+        try
+        {
+            var coordinator = EnsureVoiceCoordinator(config, orchestrator);
+            coordinator.StartListening();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Spracheingabe konnte nicht gestartet werden", ex);
+            _overlays.SetState(AgentVisualState.Hidden);
+        }
+    }
+
+    private StreamingVoiceCoordinator EnsureVoiceCoordinator(
+        BrightstarConfig config,
+        AgentOrchestrator orchestrator)
+    {
+        var signature = string.Join('|',
+            config.SttModelDir,
+            config.EagerSplitterModelDir,
+            config.EnableEagerExecution ? "1" : "0",
+            config.EagerEmitThreshold.ToString(CultureInfo.InvariantCulture),
+            config.EagerStabilityCount.ToString(CultureInfo.InvariantCulture),
+            _configStore.ConfigPath);
+
+        if (_voiceCoordinator is not null &&
+            _voiceSignature == signature &&
+            ReferenceEquals(_voiceOrchestrator, orchestrator))
+        {
+            return _voiceCoordinator;
+        }
+
+        DisposeVoiceCoordinator();
+
+        var recognizer = new SherpaOnnxSpeechRecognizer(config.SttModelDir);
+        var splitter = new OnnxEagerCommandSplitter(config.EagerSplitterModelDir);
+        var options = new StreamingVoiceOptions
+        {
+            EnableEagerExecution = config.EnableEagerExecution,
+            EagerEmitThreshold = config.EagerEmitThreshold,
+            EagerStabilityCount = config.EagerStabilityCount
+        };
+
+        _voiceCoordinator = new StreamingVoiceCoordinator(
+            recognizer,
+            splitter,
+            orchestrator,
+            _overlays,
+            options,
+            _microphone,
+            new DispatcherSynchronizationContext(_dispatcher));
+        _voiceOrchestrator = orchestrator;
+        _voiceSignature = signature;
+
+        AppLog.Info(
+            $"Voice-Pipeline bereit: STT={(recognizer.IsAvailable ? "verfügbar" : "nicht verfügbar")}, " +
+            $"Eager-Splitter={(splitter.IsAvailable ? "verfügbar" : "nicht verfügbar")}.");
+        return _voiceCoordinator;
+    }
+
+    private void DisposeVoiceCoordinator()
+    {
+        var coordinator = _voiceCoordinator;
+        _voiceCoordinator = null;
+        _voiceOrchestrator = null;
+        _voiceSignature = null;
+        if (coordinator is null) return;
+
+        try
+        {
+            coordinator.Dispose();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Voice-Pipeline konnte nicht sauber freigegeben werden", ex);
+        }
     }
 
     private void OnEmergencyStopRequested()
@@ -361,6 +489,15 @@ internal sealed class BrightstarRuntime : IDisposable
         _pttActive = false;
         CancelOperationAndDetach();
         CancelCommandSession();
+
+        try
+        {
+            _voiceCoordinator?.Abort();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Spracheingabe konnte im Not-Aus nicht abgebrochen werden", ex);
+        }
 
         try
         {
@@ -493,6 +630,7 @@ internal sealed class BrightstarRuntime : IDisposable
 
         try
         {
+            _audio.UseRealAudio = false;
             _overlays.HideAll();
             AppLog.Info("UI-Vorschau gestartet.");
             await Task.Delay(420, ct);
@@ -558,6 +696,7 @@ internal sealed class BrightstarRuntime : IDisposable
         {
             var wasCurrent = IsCurrent(cts);
             EndOperation(cts);
+            _audio.UseRealAudio = !_dryRunMode;
             if (wasCurrent && exitAfterAction)
             {
                 _ = _dispatcher.BeginInvoke(new Action(() =>
@@ -587,6 +726,7 @@ internal sealed class BrightstarRuntime : IDisposable
 
         try
         {
+            _audio.UseRealAudio = false;
             // Hide overlays first so the capture shows only the user's desktop.
             _overlays.HideAll();
             await Task.Delay(280, ct);
@@ -699,6 +839,7 @@ internal sealed class BrightstarRuntime : IDisposable
         {
             var wasCurrent = IsCurrent(cts);
             EndOperation(cts);
+            _audio.UseRealAudio = !_dryRunMode;
             if (wasCurrent && exitAfterAction)
             {
                 _ = _dispatcher.BeginInvoke(new Action(() =>
@@ -719,6 +860,18 @@ internal sealed class BrightstarRuntime : IDisposable
     private CancellationTokenSource BeginOperation()
     {
         CancelCommandSession();
+        if (_pttActive)
+        {
+            _pttActive = false;
+            try
+            {
+                _voiceCoordinator?.Abort();
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("Spracheingabe konnte für die Vorschau nicht abgebrochen werden", ex);
+            }
+        }
 
         var old = _operationCts;
         _operationCts = null;
@@ -781,6 +934,16 @@ internal sealed class BrightstarRuntime : IDisposable
 
         CancelOperationAndDetach();
         CancelCommandSession();
+        DisposeVoiceCoordinator();
+
+        try
+        {
+            _microphone.Dispose();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Mikrofon konnte nicht sauber freigegeben werden", ex);
+        }
 
         try
         {

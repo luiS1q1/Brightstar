@@ -1,3 +1,5 @@
+using System.IO;
+
 namespace Brightstar.Core.Configuration;
 
 /// <summary>User configuration stored in %APPDATA%\Brightstar\config.json.</summary>
@@ -18,6 +20,22 @@ public sealed class BrightstarConfig
     public const int DefaultMaxSlowBrainSteps = 12;
     public const int MinMaxSlowBrainSteps = 1;
     public const int MaxMaxSlowBrainSteps = 30;
+    public const float DefaultEagerEmitThreshold = 0.85f;
+    public const int DefaultEagerStabilityCount = 2;
+    public const string DefaultSttModelFolderName = "stt-de";
+    public const string DefaultEagerSplitterModelFolderName = "eager-splitter";
+
+    public static string GetDefaultModelsDirectory() =>
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Brightstar",
+            "models");
+
+    public static string GetDefaultSttModelDir() =>
+        Path.Combine(GetDefaultModelsDirectory(), DefaultSttModelFolderName);
+
+    public static string GetDefaultEagerSplitterModelDir() =>
+        Path.Combine(GetDefaultModelsDirectory(), DefaultEagerSplitterModelFolderName);
 
     /// <summary>Optional fallback key. The GEMINI_API_KEY environment variable takes precedence.</summary>
     public string? GeminiApiKey { get; set; }
@@ -52,6 +70,21 @@ public sealed class BrightstarConfig
 
     /// <summary>Maximum number of slow-brain steps per task (1–30).</summary>
     public int MaxSlowBrainSteps { get; set; } = DefaultMaxSlowBrainSteps;
+
+    /// <summary>Directory with the local sherpa-onnx German streaming STT model files.</summary>
+    public string SttModelDir { get; set; } = GetDefaultSttModelDir();
+
+    /// <summary>Directory with model_int8.onnx, labels.json and the WordPiece vocabulary.</summary>
+    public string EagerSplitterModelDir { get; set; } = GetDefaultEagerSplitterModelDir();
+
+    /// <summary>Allow safe, reversible commands to run while the user is still speaking (default true).</summary>
+    public bool EnableEagerExecution { get; set; } = true;
+
+    /// <summary>Minimum splitter confidence for an eager EmitPrefix trigger (0–1, default 0.85).</summary>
+    public float EagerEmitThreshold { get; set; } = DefaultEagerEmitThreshold;
+
+    /// <summary>Number of consecutive identical EmitPrefix partials before eager execution (default 2).</summary>
+    public int EagerStabilityCount { get; set; } = DefaultEagerStabilityCount;
 
     /// <summary>Verify visual clicks with before/after screenshots (default true).</summary>
     public bool VerifyVisualClicks { get; set; } = true;
@@ -91,6 +124,17 @@ public sealed class BrightstarConfig
         FastModel = NormalizeModelId(FastModel, DefaultFastModel);
         SlowModel = NormalizeModelId(SlowModel, DefaultSlowModel);
         MaxSlowBrainSteps = Math.Clamp(MaxSlowBrainSteps, MinMaxSlowBrainSteps, MaxMaxSlowBrainSteps);
+        SttModelDir = NormalizeDirectory(SttModelDir, GetDefaultSttModelDir());
+        EagerSplitterModelDir = NormalizeDirectory(EagerSplitterModelDir, GetDefaultEagerSplitterModelDir());
+        EagerEmitThreshold = float.IsFinite(EagerEmitThreshold)
+            ? Math.Clamp(EagerEmitThreshold, 0f, 1f)
+            : DefaultEagerEmitThreshold;
+        EagerStabilityCount = Math.Clamp(EagerStabilityCount, 1, 10);
+    }
+
+    private static string NormalizeDirectory(string? value, string fallback)
+    {
+        return string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
     }
 
     private static string NormalizeModelId(string? value, string fallback)

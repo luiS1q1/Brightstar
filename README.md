@@ -2,7 +2,7 @@
 
 Brightstar ist ein stiller, nativer Desktop-Agent für Windows 11 – gebaut mit C#/.NET 8, WPF und Win32-P/Invoke. Kein Python, kein WebView2, kein Electron.
 
-Dieses Repository enthält **Meilenstein 1** (native Oberfläche, Overlays, Hotkeys, Capture, UI-Automation, Eingabe), **Meilenstein 2** (Action-Schema, Gemini-Provider und 3-Stufen-Klick-Engine mit Google AI Studio Free Tier) und **Meilenstein 3** (Multi-LLM-Orchestrierung mit lokalem Instant-Matcher, Router, Fast Brain, Slow Brain und Live-Barge-in). Push-to-Talk und Spracherkennung nutzen weiterhin Mock-Provider.
+Dieses Repository enthält **Meilenstein 1** (native Oberfläche, Overlays, Hotkeys, Capture, UI-Automation, Eingabe), **Meilenstein 2** (Action-Schema, Gemini-Provider und 3-Stufen-Klick-Engine mit Google AI Studio Free Tier), **Meilenstein 3** (Multi-LLM-Orchestrierung mit lokalem Instant-Matcher, Router, Fast Brain, Slow Brain und Live-Barge-in) und **Meilenstein 4** (echtes Mikrofon, lokales deutsches Streaming-STT mit sherpa-onnx, trainierter ONNX-INT8-Eager-Command-Splitter und Streaming-Sprachsteuerung mit Sicherheits-Guardrails). Der Mock-Audiopegel bleibt nur für UI-Vorschau, Dry-Run und Tests.
 
 ## Funktionen
 
@@ -23,7 +23,11 @@ Dieses Repository enthält **Meilenstein 1** (native Oberfläche, Overlays, Hotk
   - **Stufe 1 – Router** (`gemini-decision-2`, Decisions API): `choice`-Frage mit den drei Optionen `fast`, `slow` und `answer_only` inklusive `criteria`-Beschreibungen auf Basis von deutschem Befehl, aktivem Fenstertitel und aktuellem Screenshot. Bei API-Fehlern fällt der Router auf `fast` zurück, damit der Agent nicht blockiert.
   - **Stufe 2 – Fast Brain** (`gemini-3.5-flash-lite`, `thinkingConfig.thinkingBudget = 0`): übersetzt Befehl + Screenshot + UIA-Liste in 1–2 sofort ausführbare Aktionen (bevorzugt `click_id`, sonst `click_target`) oder eine knappe deutsche `say`-Antwort (`answer_only`). Bewertet außerdem Barge-in-Unterbrechungen sofort: `abort`, `correct_and_continue` (1–2 Korrektur-Aktionen + Slow Brain mit aktualisiertem Ziel/Kontext fortsetzen) oder `replace_task`.
   - **Stufe 3 – Slow Brain** (`gemini-4-hydrogen`, Reasoning aktiv): adaptiver Multi-Step-Loop bis `maxSlowBrainSteps` (Standard 12). Jede Runde erhält Ziel, bisherigen Schrittverlauf (Zusammenfassung + Ergebnis/Fehler), frischen Screenshot und frischen UIA-Snapshot und liefert 1–3 Aktionen, optional einen Status (max. 4 Wörter) und `done` mit Zusammenfassung. Jede Aktion läuft über den bestehenden `ActionExecutor` / die `ClickEngine`. Bei erreichter Maximal-Schrittzahl sauberer Abbruch mit kurzer deutscher Meldung.
-- **Barge-in**: Kommt während eines laufenden Auftrags ein neuer Befehl über die Befehlszeile herein, wird der laufende Run sofort über sein `CancellationToken` pausiert. Das Fast Brain wertet die Unterbrechung auf Basis von laufendem Ziel, neuer Eingabe und aktuellem Screen aus und führt Abbruch, Korrektur (weiter mit Slow Brain) oder den neuen Auftrag nahtlos aus.
+- **Barge-in**: Kommt während eines laufenden Auftrags ein neuer Befehl über die Befehlszeile oder die Spracheingabe herein, wird der laufende Run sofort über sein `CancellationToken` pausiert. Das Fast Brain wertet die Unterbrechung auf Basis von laufendem Ziel, neuer Eingabe und aktuellem Screen aus und führt Abbruch, Korrektur (weiter mit Slow Brain) oder den neuen Auftrag nahtlos aus.
+- **Echtes Mikrofon & echte LED-Welle (Meilenstein 4)**: `MicrophoneAudioService` nutzt `NAudio.Wave.WaveInEvent` mit 16.000 Hz, 16 Bit, Mono und 40-ms-Buffern (~3 Puffer). Aus jedem Puffer wird ein geglätteter, normierter RMS-Pegel (0..1, schnelle Attack-, langsame Release-Glättung plus schnelles Abklingen nach Stille) für `GetLevel(...)` berechnet; im Live-Betrieb reagiert die Top-Pill-LED-Welle damit auf die echte Stimme. Zusätzlich werden PCM-Float-Samples (-1..1) pro Puffer als Event an das Streaming-STT gegeben. Mock bleibt nur für Preview/Dry-Run/Tests.
+- **Lokales deutsches Streaming-STT**: `SherpaOnnxSpeechRecognizer` (Paket `org.k2fsa.sherpa.onnx`, Streaming-Zipformer-Transducer, CPU) liefert `PartialTranscriptReceived` und `FinalTranscriptReceived` sowie `AcceptWaveform(ReadOnlySpan<float>)`, `Reset()` und `CompleteUtterance()`. Modellordner ist `sttModelDir` (Standard `%LOCALAPPDATA%\Brightstar\models\stt-de\`, z. B. für `sherpa-onnx-streaming-zipformer-de-kroko-2025-08-06` mit `encoder*.onnx`, `decoder*.onnx`, `joiner*.onnx`, `tokens.txt`). Fehlen Dateien, bleibt `IsAvailable = false` mit verständlichem Log-Eintrag – kein Crash.
+- **Eager Command Splitter (ONNX INT8)**: `OnnxEagerCommandSplitter` lädt `model_int8.onnx`, `labels.json` und `vocab.txt` oder `tokenizer.model` aus `eagerSplitterModelDir` (Standard `%LOCALAPPDATA%\Brightstar\models\eager-splitter\`, Fallback `models\eager-splitter\` neben der `.exe`). Inferenz läuft ausschließlich auf der CPU (`CPUExecutionProvider`, `IntraOpNumThreads = 4`, 0 % GPU/VRAM). Der Text wird vor der WordPiece-Tokenisierung (`BertTokenizer.Create`, max. 64 Tokens inkl. `[CLS]`/`[SEP]`) mit `ToLowerInvariant()` normalisiert und an Leerzeichen in Wörter geteilt; die Wortzuordnung wird pro erstem Subword gemerkt. Der Gate-Softmax liefert `Confidence` für `WAIT`, `EMIT_PREFIX`, `COMMIT_FINAL`, `ABORT_REPLACE`; `CMD1` wird strikt bis zum ersten `B-SPLIT`-Token gesammelt (nichts aus Klausel 2 rutscht hinein), `RemainderText` ist der Text ab `B-SPLIT` inklusive mehrteiliger Konnektoren wie „und dann“.
+- **Streaming-Orchestrierung & Guardrails**: `StreamingVoiceCoordinator` verbindet Mikrofon → STT → Eager-Splitter → `AgentOrchestrator`. Ein `EmitPrefix`-Trigger feuert erst, wenn mindestens `eagerStabilityCount` (Standard 2) aufeinanderfolgende Partials `EmitPrefix` mit `Confidence >= eagerEmitThreshold` (Standard 0.85) und identischem `Cmd1Text` liefern – und dann genau einmal pro Äußerung. Eager ausgeführt werden ausschließlich sichere, reversible Befehle (App öffnen/wechseln, URL/Tab öffnen, Lautstärke, Fenstergröße, Scrollen, Editier-Hotkeys), geprüft über eine explizite Allowlist plus Blocklist gegen destruktive Verben (löschen, entfernen, senden, schicken, kaufen, bezahlen, herunterfahren, beenden …). Nicht-reversible Befehle warten immer auf `FinalTranscriptReceived`. Wurde `Cmd1Text` bereits eager ausgeführt, geht beim Final nur noch der Rest nach `Cmd1Text` + Konnektor an den Orchestrator (keine Doppelausführung). `AbortReplace` feuert nie einen Eager-Trigger; läuft bereits ein Task, wird er sofort per `PauseActiveRun()` pausiert und das Final-Transkript über `HandleInterruptionAsync(...)` (Barge-in) eingesteuert. Brightstar bleibt stumm: kein TTS, Status nur über LED-Pill/Overlays.
 - **Overlay-Zustände im Betrieb**: Während des Arbeitens zeigt die Top-Pill `working`; kurze Antworten erscheinen über `text`; nach Abschluss ohne Text oder bei `Esc` ×2 werden Pill und Custom-Cursor sofort vollständig auf `hidden` ausgeblendet.
 - **Free-Tier-Stabilität**: HTTP 429 wird mit kurzem exponentiellen Backoff (500 ms, 1000 ms; `Retry-After` wird beachtet) erneut versucht; danach erscheint „API-Limit erreicht.“ in der Text-Pill. Fehlt der API-Key, erscheint bei LLM-Befehlen ein klarer Hinweis.
 - **Tray**: UI testen, Dry-Run starten, Einstellungen…, Beenden.
@@ -34,6 +38,10 @@ Dieses Repository enthält **Meilenstein 1** (native Oberfläche, Overlays, Hotk
 - Windows 10/11 (x64)
 - .NET 8 SDK
 - Für LLM-Befehle: Gemini API-Key aus Google AI Studio (Free Tier). Der Key wird über `GEMINI_API_KEY` oder in den Einstellungen gesetzt. Lokale Sofortbefehle (Stufe 0) brauchen keinen Key.
+- Für Spracheingabe: lokale Modelldateien unter `%LOCALAPPDATA%\Brightstar\models\`:
+  - `eager-splitter\`: `model_int8.onnx`, `labels.json` und `vocab.txt` oder `tokenizer.model` (WordPiece-Vokabular, identisch zu `tokenizer.model`).
+  - `stt-de\`: `encoder*.onnx`, `decoder*.onnx`, `joiner*.onnx`, `tokens.txt` (z. B. `sherpa-onnx-streaming-zipformer-de-kroko-2025-08-06`).
+  - Große Modelldateien sind per `.gitignore` (`*.onnx`, `*.onnx.data`, `models/`) vom Repository ausgeschlossen. Alles läuft lokal auf der CPU.
 
 ## Build, Tests und Start
 
@@ -65,7 +73,7 @@ Alternativ direkt die gebaute App starten:
   - Alle anderen Befehle gehen an den Router und danach an das Fast Brain oder das Slow Brain.
   - Ein neuer Befehl während eines laufenden Auftrags löst Barge-in aus: pausieren → Fast Brain befragt → abbrechen, korrigieren und fortsetzen oder neuen Auftrag starten.
   - Fehler werden kurz in der Text-Pill angezeigt, z. B. „API-Limit erreicht.“, „Gemini-Fehler (HTTP 404).“, „Keine Verbindung zur Gemini-API.“, „Aktion konnte nicht gelesen werden.“ oder „Maximale Schrittzahl erreicht. Ich habe abgebrochen.“
-- **Push-to-Talk**: `Alt+Space` gedrückt halten (Listening-Zustand mit Mock-Amplitude), loslassen zum Beenden. Der Tastendruck wird abgefangen, damit kein Systemmenü aufgeht.
+- **Push-to-Talk / Spracheingabe**: `Alt+Space` gedrückt halten startet Mikrofon + lokales Streaming-STT und zeigt die Top-Pill im Zustand `listening` mit echter LED-Welle; loslassen schließt die Äußerung ab und liefert das Final-Transkript. Sichere, reversible Teilbefehle können nach dem Stabilitätsfenster schon während des Sprechens laufen; destruktive Befehle warten immer auf das Final. Läuft bereits eine Aufgabe, pausiert `AbortReplace` sie sofort und das Final-Transkript wird über die Barge-in-Auswertung eingesteuert. Fehlt das STT-Modell, bleibt die Spracheingabe ohne Crash inaktiv (Log-Eintrag). Der Tastendruck wird abgefangen, damit kein Systemmenü aufgeht.
 - **Not-Aus**: zweimal `Esc` innerhalb von 600 ms. Bricht den laufenden Vorgang inklusive laufender Gemini-HTTP-Aufrufe ab, gibt gehaltene Eingaben frei und blendet Pill und Cursor sofort aus. `Esc` selbst wird nie geschluckt.
 - **Tray-Menü** (Rechtsklick auf das Brightstar-Icon): UI testen, Dry-Run starten, Einstellungen…, Beenden.
 
@@ -89,6 +97,11 @@ Datei: `%APPDATA%\Brightstar\config.json` (wird beim ersten Start mit Standardwe
   "fastModel": "gemini-3.5-flash-lite",
   "slowModel": "gemini-4-hydrogen",
   "maxSlowBrainSteps": 12,
+  "sttModelDir": "C:\\Users\\<Benutzer>\\AppData\\Local\\Brightstar\\models\\stt-de",
+  "eagerSplitterModelDir": "C:\\Users\\<Benutzer>\\AppData\\Local\\Brightstar\\models\\eager-splitter",
+  "enableEagerExecution": true,
+  "eagerEmitThreshold": 0.85,
+  "eagerStabilityCount": 2,
   "verifyVisualClicks": true,
   "debugClickLog": false
 }
@@ -108,6 +121,11 @@ Datei: `%APPDATA%\Brightstar\config.json` (wird beim ersten Start mit Standardwe
 | `fastModel` | `gemini-3.5-flash-lite` | Modell für das Fast Brain (Stufe 2); alternativ z. B. `gemini-3.8-flash`. |
 | `slowModel` | `gemini-4-hydrogen` | Reasoning-Modell für das Slow Brain (Stufe 3). |
 | `maxSlowBrainSteps` | `12` | Maximale Schritte des Slow-Brain-Loops pro Auftrag, 1–30. |
+| `sttModelDir` | `%LOCALAPPDATA%\Brightstar\models\stt-de` | Ordner mit `encoder*.onnx`, `decoder*.onnx`, `joiner*.onnx`, `tokens.txt`; leer → Standard. |
+| `eagerSplitterModelDir` | `%LOCALAPPDATA%\Brightstar\models\eager-splitter` | Ordner mit `model_int8.onnx`, `labels.json`, `vocab.txt` oder `tokenizer.model`; leer → Standard; Fallback `models\eager-splitter\` neben der `.exe`. |
+| `enableEagerExecution` | `true` | Erlaubt sichere, reversible Befehle eager schon während des Sprechens. |
+| `eagerEmitThreshold` | `0.85` | Mindest-Confidence für einen `EmitPrefix`-Trigger, 0–1. |
+| `eagerStabilityCount` | `2` | Anzahl aufeinanderfolgender identischer Partials bis zum Eager-Trigger, 1–10. |
 | `verifyVisualClicks` | `true` | Schaltet die Post-Click-Verifizierung ein oder aus. |
 | `debugClickLog` | `false` | Schreibt Klick-Debugzeilen nach `%LOCALAPPDATA%\Brightstar\logs\clicks.jsonl`. |
 
@@ -123,7 +141,9 @@ Brightstar.sln
 │  ├─ Input/                     SendInput-Engine mit dwExtraInfo-Tag, Media-Lautstärketasten
 │  ├─ Actions/                   Stark typisiertes Action-Schema inkl. volume, JSON-Parser, Codefence-Extraktion
 │  ├─ Click/                     3-Stufen-ClickEngine (Cursor-Feedback auch bei UIA), UiElementMatcher, ActionExecutor, ClickDebugLog
-│  ├─ Orchestration/             InstantCommandMatcher (Stufe 0), AgentOrchestrator (Router/Fast/Slow, Barge-in)
+│  ├─ Orchestration/             InstantCommandMatcher (Stufe 0), AgentOrchestrator (Router/Fast/Slow, Barge-in), StreamingVoiceCoordinator
+│  ├─ Speech/                    IStreamingSpeechRecognizer, SherpaOnnxSpeechRecognizer, IEagerCommandSplitter, OnnxEagerCommandSplitter, ReversibleActionGuard
+│  ├─ Audio/                     IAudioLevelSource, MockAudioLevelSource, MicrophoneAudioService (NAudio), SwitchableAudioLevelSource
 │  ├─ Providers/Gemini/          GeminiApiClient (HttpClient, 429-Backoff), Grounder, Decision, SingleStepPlanner,
 │  │                             Router, FastBrain (thinkingBudget 0), SlowBrain (Reasoning)
 │  ├─ Hotkeys/                   Double-Escape-Detector, Low-Level-Keyboard-Hook
@@ -139,11 +159,11 @@ Brightstar.sln
 └─ tests/Brightstar.Tests/       xUnit-Tests
 ```
 
-Der Gemini-Zugriff läuft vollständig über `HttpClient` (keine SDK-Abhängigkeit): `POST /v1beta/models/{model}:generateContent` mit Header `x-goog-api-key` und `responseJsonSchema` für Grounder, Fast Brain und Slow Brain sowie `POST /v1beta/decisions` mit `noul`-Frage (nur `type` + `instructions`) für die Verifizierung und `choice`-Frage (3 Optionen + `criteria`) für den Router. Das Fast Brain sendet `thinkingConfig.thinkingBudget = 0`, das Slow Brain Reasoning mit `thinkingBudget = -1`. Die Overlays zeichnen pro Frame über `DrawingVisual` (`CompositionTarget.Rendering`) und werden physisch per `SetWindowPos` auf dem aktiven Monitor platziert.
+Der Gemini-Zugriff läuft vollständig über `HttpClient` (keine SDK-Abhängigkeit): `POST /v1beta/models/{model}:generateContent` mit Header `x-goog-api-key` und `responseJsonSchema` für Grounder, Fast Brain und Slow Brain sowie `POST /v1beta/decisions` mit `noul`-Frage (nur `type` + `instructions`) für die Verifizierung und `choice`-Frage (3 Optionen + `criteria`) für den Router. Das Fast Brain sendet `thinkingConfig.thinkingBudget = 0`, das Slow Brain Reasoning mit `thinkingBudget = -1`. Die Overlays zeichnen pro Frame über `DrawingVisual` (`CompositionTarget.Rendering`) und werden physisch per `SetWindowPos` auf dem aktiven Monitor platziert. Für Meilenstein 4 kommen `Microsoft.ML.OnnxRuntime` (CPU Execution Provider), `Microsoft.ML.Tokenizers` (WordPiece), `NAudio` (Mikrofon-Capture) und `org.k2fsa.sherpa.onnx` (lokales Streaming-STT) hinzu.
 
 ## Tests
 
-`dotnet test Brightstar.sln` führt 280 Unit-Tests aus (0 Fehler, 0 Warnungen im Build):
+`dotnet test Brightstar.sln` führt 327 Unit-Tests aus (0 Fehler, 0 Warnungen im Build):
 
 - `CoordinateMapperTests`: normierte 0..1000-Koordinaten, negative Multi-Monitor-Ursprünge, DPI-/JPEG-Skalierung, Rechtecke
 - `UiElementFilterTests` und `UiAutomationCacheTests`: interaktive Typen, Passwort-Ausschluss zuerst, gecachte Kandidaten, 250-ms-Budget
@@ -157,14 +177,19 @@ Der Gemini-Zugriff läuft vollständig über `HttpClient` (keine SDK-Abhängigke
 - `LedMatrixEngineTests`: Hüllkurve, Wellen, Zustände, Überlappungs-Glow, Mini-Matrix
 - `DoubleEscapeDetectorTests`: 600-ms-Fenster, Auto-Repeat, Reset
 - `HotkeyGestureTests`: Parsing, Normalisierung, Win32-Modifikatoren, Aktions-Hotkeys ohne Modifikator (`F5`)
-- `ConfigStoreTests`: Standardwerte, Roundtrip, Clamping, defektes JSON, API-Key-Vorrang, Modell-IDs inkl. Router/Slow/`maxSlowBrainSteps`
+- `ConfigStoreTests`: Standardwerte, Roundtrip, Clamping, defektes JSON, API-Key-Vorrang, Modell-IDs inkl. Router/Slow/`maxSlowBrainSteps`, Milestone-4-Felder (`sttModelDir`, `eagerSplitterModelDir`, `enableEagerExecution`, `eagerEmitThreshold`, `eagerStabilityCount`)
+- `StreamingVoiceTests`: Stabilitätsfenster (1 Partial feuert nicht, 2 identische Partials >= 0.85 feuern genau einmal; niedrige Confidence, andere CMD1 oder `Wait` setzen zurück), `CMD1`-Extraktion mit striktem `B-SPLIT`-Stopp inkl. Subword-Zuordnung und Gate-Softmax, Reversible-Action-Guard (erlaubt `öffne chrome`, blockiert `lösch die datei` im Eager-Modus), Rest-Befehl nach Eager-Trigger ohne Doppelausführung, `AbortReplace` ohne Eager-Trigger, Live-Barge-in mit pausiertem Slow-Run, Audio-Weiterleitung, Abbruch und saubere Degradation bei fehlenden Modellen
+- `EagerSplitterIntegrationTests`: optionaler Integrationstest gegen das echte `model_int8.onnx` unter `%LOCALAPPDATA%\Brightstar\models\eager-splitter\` (wird automatisch ohne Assertion übersprungen, wenn die Datei fehlt); prüft Gate, Confidence, `CMD1`-Trennung und `RemainderText`
 - `OverlayPlacementMathTests`: Top-Pill-, Dialog- und Cursor-Platzierung bei 100 %, 125 %, 150 % und negativen Monitorpositionen
 
-## Grenzen von Meilenstein 3
+## Grenzen von Meilenstein 4
 
+- Die lokalen Modelldateien (134 MB `model_int8.onnx`, STT-Modell) sind nicht im Repository; ohne sie degradieren Eager-Splitter und STT sauber (`IsAvailable = false`, Log-Eintrag), Spracheingabe bleibt dann inaktiv.
+- Eager ausgeführt werden nur Befehle, die Allowlist und Blocklist passieren; alles andere wartet auf das Final-Transkript.
+- Die Eager-Erkennung braucht das Stabilitätsfenster (Standard 2 identische Partials mit Confidence >= 0.85); bei deaktiviertem `enableEagerExecution` läuft jeder Befehl erst nach dem Final-Transkript.
+- STT-Inferenz und Eager-Splitter laufen auf der CPU (kein GPU/VRAM); die Splitter-Inferenz dauert typischerweise 10–30 ms pro Partial.
 - Der Slow-Brain-Loop ist auf `maxSlowBrainSteps` Runden begrenzt (Standard 12) und bricht danach mit einer kurzen Meldung ab.
 - Der Router fällt bei API-Fehlern auf `fast` zurück; dadurch kann eine komplexe Aufgabe im Fehlerfall als Fast-Brain-Aufgabe laufen und dort scheitern.
-- Barge-in wird über die Befehlszeile ausgelöst; Push-to-Talk ist weiterhin nur ein Mock mit Amplitude, die Sprachsteuerung ist noch nicht angebunden.
 - Die UIA-Direktklicks (Stufe 1) werden nicht per Nachher-Screenshot verifiziert; nur visuelle Klicks (Stufe 2) laufen durch die Post-Click-Verifizierung.
 - API-Fehler in Fast-/Slow-Brain-Antworten werden als kurze deutsche Meldungen in der Text-Pill angezeigt; Details stehen im Log unter `%LOCALAPPDATA%\Brightstar\logs\`.
 - Der API-Key wird lokal in `config.json` gespeichert; die Umgebungsvariable `GEMINI_API_KEY` wird bevorzugt.

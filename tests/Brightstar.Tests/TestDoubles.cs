@@ -1,10 +1,12 @@
 using Brightstar.Core.Actions;
+using Brightstar.Core.Audio;
 using Brightstar.Core.Automation;
 using Brightstar.Core.Capture;
 using Brightstar.Core.Configuration;
 using Brightstar.Core.Input;
 using Brightstar.Core.Models;
 using Brightstar.Core.Overlay;
+using Brightstar.Core.Speech;
 
 namespace Brightstar.Tests;
 
@@ -392,6 +394,88 @@ internal sealed class FakeSlowBrainProvider : ISlowBrainProvider
         return Task.FromResult(_turns.Count > 0
             ? _turns.Dequeue()
             : new SlowBrainTurn([new DoneAction("Fertig.")], "Fertig", Done: true, Summary: "Fertig."));
+    }
+}
+
+internal sealed class MockStreamingSpeechRecognizer : IStreamingSpeechRecognizer
+{
+    public bool IsAvailable { get; set; } = true;
+
+    public event Action<string>? PartialTranscriptReceived;
+    public event Action<string>? FinalTranscriptReceived;
+
+    public List<float[]> AcceptedWaveforms { get; } = new();
+    public int ResetCount { get; private set; }
+    public int CompleteCount { get; private set; }
+    public bool Disposed { get; private set; }
+
+    public void AcceptWaveform(ReadOnlySpan<float> samples)
+    {
+        if (IsAvailable)
+        {
+            AcceptedWaveforms.Add(samples.ToArray());
+        }
+    }
+
+    public void Reset() => ResetCount++;
+
+    public void CompleteUtterance() => CompleteCount++;
+
+    public void EmitPartial(string text) => PartialTranscriptReceived?.Invoke(text);
+
+    public void EmitFinal(string text) => FinalTranscriptReceived?.Invoke(text);
+
+    public void Dispose() => Disposed = true;
+}
+
+internal sealed class MockEagerCommandSplitter : IEagerCommandSplitter
+{
+    public bool IsAvailable { get; set; } = true;
+
+    public Func<string, EagerSplitDecision> Handler { get; set; } =
+        _ => new EagerSplitDecision(EagerGate.Wait, 0f, string.Empty, string.Empty);
+
+    public List<string> Requests { get; } = new();
+
+    public bool Disposed { get; private set; }
+
+    public EagerSplitDecision Decide(string text)
+    {
+        Requests.Add(text);
+        return Handler(text);
+    }
+
+    public void Dispose() => Disposed = true;
+}
+
+internal sealed class FakeMicrophoneCapture : IMicrophoneCapture
+{
+    public bool IsCapturing { get; private set; }
+
+    public int StartCount { get; private set; }
+    public int StopCount { get; private set; }
+    public bool Disposed { get; private set; }
+
+    public event Action<float[]>? SamplesAvailable;
+
+    public void Start()
+    {
+        StartCount++;
+        IsCapturing = true;
+    }
+
+    public void Stop()
+    {
+        StopCount++;
+        IsCapturing = false;
+    }
+
+    public void RaiseSamples(float[] samples) => SamplesAvailable?.Invoke(samples);
+
+    public void Dispose()
+    {
+        IsCapturing = false;
+        Disposed = true;
     }
 }
 

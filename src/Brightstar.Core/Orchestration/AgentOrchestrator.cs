@@ -137,6 +137,15 @@ public sealed class AgentOrchestrator
         }
     }
 
+    /// <summary>
+    /// Pauses the active run and evaluates the new command as a barge-in (or runs it normally
+    /// when no run is active). Used by the streaming voice coordinator for live barge-in.
+    /// </summary>
+    public Task<OrchestrationResult> HandleInterruptionAsync(
+        string newCommand,
+        CancellationToken cancellationToken = default) =>
+        SubmitAsync(newCommand, cancellationToken);
+
     /// <summary>Evaluates a barge-in for a previously paused run (directly testable).</summary>
     public async Task<OrchestrationResult> HandleInterruptionAsync(
         InterruptedRun interrupted,
